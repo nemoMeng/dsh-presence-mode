@@ -1,0 +1,61 @@
+{
+  "name": "dsh-presence-mode",
+  "version": "0.1.0",
+  "description": "人在模式 — a per-chat live operator switch for DeepSeek Harness. When on, AI can pause complex or vague work to ask one key question with editable suggested answers, a custom reply, or “let AI decide”.",
+  "type": "module",
+  "license": "MIT",
+  "icon": "icon.svg",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/nemoMeng/dsh-presence-mode.git"
+  },
+  "homepage": "https://github.com/nemoMeng/dsh-presence-mode#readme",
+  "bugs": {
+    "url": "https://github.com/nemoMeng/dsh-presence-mode/issues"
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "human-in-the-loop",
+    "clarification",
+    "interactive",
+    "agent"
+  ],
+  "engines": {
+    "dsh": "^0.3.0-rc.4"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md",
+    "README.en.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "check": "node --check index.js && node --check client.js"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-conversation"
+      ]
+    }
+  }
+}

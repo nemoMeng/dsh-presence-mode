@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "In-person mode",
+    "description": "Adds an “In-person mode” switch above the composer. When on, AI can pause a complex or vague task to ask one key question through in_person_ask, with 1–3 editable suggested answers, a custom answer, and “Skip — let AI decide”. When off, no prompt or tool is added and normal chat is unaffected."
+  }
+}

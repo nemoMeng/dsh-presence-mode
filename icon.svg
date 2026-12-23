@@ -1,0 +1,12 @@
+<svg width="36" height="36" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="dshpm-bubble" x1="5" y1="4" x2="30" y2="31" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#4C7DF0"/>
+      <stop offset="1" stop-color="#2F57C4"/>
+    </linearGradient>
+  </defs>
+  <rect x="4.5" y="4.5" width="27" height="22" rx="8" fill="url(#dshpm-bubble)"/>
+  <path d="M12.2 24.2 8.6 31.3c-.2.4.2.8.6.6l8.9-5.6-6-2.1Z" fill="url(#dshpm-bubble)"/>
+  <circle cx="18" cy="15.1" r="5.2" stroke="#FFFFFF" stroke-width="2.1"/>
+  <circle cx="18" cy="15.1" r="2.15" fill="#FFC56E"/>
+</svg>
