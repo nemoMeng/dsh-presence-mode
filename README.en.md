@@ -10,9 +10,9 @@ It is built for the case where the operator is at the computer and can answer wh
 
 ## What it does
 
-Once on, a slim **In-person mode** bar appears above the composer.
+In the bottom toolbar below the composer, immediately to the right of the permission button, there is now an **In-person mode** button with the same chrome as the permission button: the same height, radius, font size, icon slot, padding, and hover highlight. It shows a bubble icon, the label, and a small state dot. Off is secondary-colored with a hollow dot; on switches to primary text, a subtle tinted pill, and a filled dot; while the AI waits for an answer the dot breathes gently. It sits in the toolbar beside Permission instead of taking a separate row above the composer.
 
-1. Flip the switch on. Only this chat's agent receives the `in_person_ask` tool and its guidance section.
+1. Click **In-person mode** to the right of the permission button. Only this chat's agent then receives the `in_person_ask` tool and its guidance section.
 2. Send your task as usual — complex, vague, exploratory.
 3. When the agent reaches a decision that genuinely needs you, it asks one question. A card appears above the composer:
    - **1–3 editable suggestions**: each full answer is an input field; select a number or just type in it to select and edit it.
@@ -23,7 +23,7 @@ Once on, a slim **In-person mode** bar appears above the composer.
 
 One wait lasts at most 30 minutes; after that the model is told to continue with a stated assumption. You can also stop the turn or turn the mode off to release it earlier.
 
-The slim switch line stays above the composer when the mode is off. The agent's tool list and system prompt then contain nothing from this plugin; only a chat that previously saw the guidance receives a short retirement note on the next system-prompt update.
+When the mode is off, the **In-person mode** button stays in the toolbar beside Permission. The agent's tool list and system prompt then contain nothing from this plugin; only a chat that previously saw the guidance receives a short retirement note on the next system-prompt update.
 
 DSH's built-in `ask_user_question` and its card are untouched. This plugin's card is separate and only appears while a `in_person_ask` call is waiting.
 
@@ -67,7 +67,7 @@ Only one question may wait per chat. A parallel second call fails and asks the m
 
 Standard DSH bundle (Host + Web Client). Engine range: `^0.3.0-rc.4`; installed and activated on DSH `0.3.0-rc.4` Desktop.
 
-From a local checkout, add this directory as a bundle in DSH's **Plugins → Add plugin** flow (or with a DSH CLI that accepts local bundle directories). There is no build step and there are no runtime npm dependencies. After installation, refresh the page or open a chat; the switch appears above the composer.
+From a local checkout, add this directory as a bundle in DSH's **Plugins → Add plugin** flow (or with a DSH CLI that accepts local bundle directories). There is no build step and there are no runtime npm dependencies. After installation, refresh the page or open a chat; **In-person mode** appears in the bottom toolbar immediately to the right of the permission button. If the page still shows the older layout, one refresh replaces it with the toolbar button.
 
 ## Develop and test
 
@@ -79,11 +79,11 @@ node --check client.js
 node --test test/*.test.mjs
 ```
 
-The suite covers argument normalization, final-answer rendering, per-chat isolation, dynamic scoped registration/removal, rollback on registration failure, single-wait enforcement, mode-off settlement, abort/dispose/unload, timeout, HTTP state/answer validation, edited options, custom answers, skip, stale answers, empty/over-4000-character answers, and cross-session rejection.
+The suite covers argument normalization, final-answer rendering, per-chat isolation, dynamic scoped registration/removal, rollback on registration failure, single-wait enforcement, mode-off settlement, abort/dispose/unload, timeout, HTTP state/answer validation, edited options, custom answers, skip, stale answers, empty/over-4000-character answers, and cross-session rejection. Two additional store tests load the real client module with a fake browser shell and in-memory host to verify the shared toolbar/card state: one poll loop, toggle and answer outcomes, error notices, focus return, draft pruning, stopping polling on release, and external question end. All 15 tests pass.
 
-Live installation on DSH `0.3.0-rc.4` reported `application: applied` and `warnings: []`; the live plugin row `include:dsh-presence-mode` is `enabled: true` with `fiberPhase: active`; live Slot inspection lists `dsh-presence-mode` as an active entry in `conversation.input.dock` (order 30); and the current chat's live `Tool.listTools` contains no `in_person_ask` while its switch is off. A live switch transition was also observed: after enabling, the session received the `presence-mode:instructions` system section and `in_person_ask` appeared in live `Tool.listTools`; after the final plugin reload reset the switch, the session received the "mode closed" retirement notice and the tool disappeared from the list. The tool's input and all outcome schemas were checked with the installed `@deepseek-ai/dsh-tools` validators (`projectToolSchema`, `validateJsonSchemaValue`), and per-agent Cordis scope binding was confirmed with a real Cordis probe. Packing includes all required runtime, locale, icon and documentation files.
+Live installation on DSH `0.3.0-rc.4` reported `application: applied` and `warnings: []`; the live plugin row `include:dsh-presence-mode` is `enabled: true` with `fiberPhase: active`; live Slot inspection lists `dsh-presence-mode` (card and notices, order 30) as an active entry in `conversation.input.dock` and `dsh-presence-mode-trigger` (toolbar button, order -10) as an active entry in `conversation.input.left`. Per the installed `InputBar.tsx` layout, `input.left` renders immediately after `.modes` (Permission and Plan), and order -10 puts the trigger before the sidechat menu and agent preset, so it is the first element to the right of Permission. The current chat's live `Tool.listTools` contains no `in_person_ask` while its switch is off. A live switch transition was also observed: after enabling, the session received the `presence-mode:instructions` system section and `in_person_ask` appeared in live `Tool.listTools`; after the final plugin reload reset the switch, the session received the "mode closed" retirement notice and the tool disappeared from the list. The tool's input and all outcome schemas were checked with the installed `@deepseek-ai/dsh-tools` validators (`projectToolSchema`, `validateJsonSchemaValue`), and per-agent Cordis scope binding was confirmed with a real Cordis probe. Packing includes all required runtime, locale, icon and documentation files.
 
-**Verification limit:** desktop UI access was not granted during this session, so there is no real screenshot or click-through end-to-end run yet. Visual behavior in light/dark themes and narrow layouts still needs a human pass in the signed-in GUI. An independent UI/UX code review was completed; its high- and medium-priority, source-substantiated findings (dark-theme switch contrast, draft cleanup, dock width, tall-card scrolling, long-answer handling, screen-reader announcement, focus return, failure rollback, and copy) were addressed. The plugin has not been published to npm.
+**Verification limit:** desktop UI access was not granted during this session, so there is no real screenshot or click-through end-to-end run yet. The exact toolbar placement, button likeness, light/dark themes, narrow layouts, and keyboard/screen-reader behavior still need a human pass in the signed-in GUI. The trigger CSS follows the installed `PermissionSelect.module.css` `.trigger` rules for size, padding, type, radius, hover, focus, and the 460px container label collapse, using the same host variables; whether it *looks* identical remains a visual check. An independent UI/UX code review was completed; its high- and medium-priority, source-substantiated findings (dark-theme switch contrast, draft cleanup, dock width, tall-card scrolling, long-answer handling, screen-reader announcement, focus return, failure rollback, and copy) were addressed. The plugin has not been published to npm.
 
 ## License
 

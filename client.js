@@ -275,112 +275,384 @@ window.__ModuleLoader__.load({
       return { response, data }
     }
 
-    function PresenceDock(props) {
-      const t = typeof props.t === 'function' ? props.t : (typeof props.fallbackT === 'function' ? props.fallbackT : (key) => key)
-      const sessionId = props.sessionId ? String(props.sessionId) : ''
+    const TRIGGER_CSS = `
+.dsh-pm-trigger{display:inline-flex;align-items:center;gap:4px;min-width:0;max-width:220px;height:28px;padding:0 4px 0 12px;border:none;border-radius:var(--dsw-radius-sm,8px);outline:none;background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:13px;line-height:20px;font-weight:500;cursor:pointer}
+@media (hover:hover){.dsh-pm-trigger:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,color-mix(in srgb,var(--dsw-alias-label-secondary) 12%,transparent))}}
+.dsh-pm-trigger:focus-visible{box-shadow:0 0 0 2px var(--dsw-focus-ring-color,var(--dsw-alias-brand-primary))}
+.dsh-pm-trigger:disabled{color:var(--dsw-alias-label-dimmed,var(--dsw-alias-label-secondary));cursor:default}
+.dsh-pm-trigger.is-on{color:var(--dsw-alias-label-primary);background:color-mix(in srgb,var(--dsw-alias-brand-primary) 8%,transparent)}
+@media (hover:hover){.dsh-pm-trigger.is-on:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,color-mix(in srgb,var(--dsw-alias-brand-primary) 12%,transparent))}}
+.dsh-pm-trigger-icon{display:inline-flex;flex:0 0 auto}
+.dsh-pm-trigger-icon svg{display:block;width:16px;height:16px}
+.dsh-pm-trigger-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dsh-pm-trigger-state{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;width:16px;height:16px}
+.dsh-pm-trigger-dot{box-sizing:border-box;width:7px;height:7px;border-radius:50%;border:1.5px solid var(--dsw-alias-label-caption,var(--dsw-alias-label-secondary));background:transparent}
+.dsh-pm-trigger.is-on .dsh-pm-trigger-dot{border-color:var(--dsw-alias-brand-primary);background:var(--dsw-alias-brand-primary);box-shadow:0 0 0 3px color-mix(in srgb,var(--dsw-alias-brand-primary) 16%,transparent)}
+.dsh-pm-trigger:disabled .dsh-pm-trigger-dot{opacity:.55}
+.dsh-pm-trigger.is-waiting .dsh-pm-trigger-dot{animation:dsh-pm-pulse 1.5s ease-in-out infinite}
+@keyframes dsh-pm-pulse{0%,100%{box-shadow:0 0 0 2px color-mix(in srgb,var(--dsw-alias-brand-primary) 16%,transparent)}50%{box-shadow:0 0 0 4px color-mix(in srgb,var(--dsw-alias-brand-primary) 8%,transparent)}}
+@container (max-width:460px){.dsh-pm-trigger-icon~.dsh-pm-trigger-label{display:none}}
+@media (prefers-reduced-motion:reduce){.dsh-pm-trigger.is-waiting .dsh-pm-trigger-dot{animation:none}}
+`
 
-      const [loaded, setLoaded] = React.useState(false)
-      const [offline, setOffline] = React.useState(false)
-      const [active, setActive] = React.useState(false)
-      const [pending, setPending] = React.useState(null)
-      const [optionTexts, setOptionTexts] = React.useState([])
-      const [selected, setSelected] = React.useState('')
-      const [customText, setCustomText] = React.useState('')
-      const [sending, setSending] = React.useState(false)
-      const [toggling, setToggling] = React.useState(false)
-      const [notice, setNotice] = React.useState(null)
-      const busy = sending || toggling
+    const sessionStores = new Map()
 
-      const mutationSeqRef = React.useRef(0)
-      const pollMsRef = React.useRef(1400)
-      const lastPendingIdRef = React.useRef('')
-      const pendingIdRef = React.useRef('')
-      const switchRef = React.useRef(null)
+    function initialState() {
+      return {
+        loaded: false,
+        offline: false,
+        active: false,
+        pending: null,
+        sending: false,
+        toggling: false,
+        notice: null,
+      }
+    }
 
-      // One polling loop per mounted Session. Successful user mutations bump
-      // mutationSeqRef so a GET that started before them cannot overwrite the
-      // optimistic final state with a stale snapshot.
-      React.useEffect(() => {
-        let alive = true
-        let timer
-        mutationSeqRef.current = 0
-        pollMsRef.current = 1400
-        setLoaded(false)
-        setOffline(false)
-        setActive(false)
-        setPending(null)
-        setOptionTexts([])
-        setSelected('')
-        setCustomText('')
-        setSending(false)
-        setToggling(false)
-        setNotice(null)
-        if (!sessionId) return undefined
+    function createPresenceStore(sessionId) {
+      let state = initialState()
+      let retained = 0
+      let polling = false
+      let generation = 0
+      let pollTimer
+      let noticeTimer
+      let pollMs = 1400
+      let mutationSeq = 0
+      let focusTarget = null
+      const subscribers = new Set()
+
+      const notify = () => {
+        for (const listener of [...subscribers]) {
+          try { listener() } catch {}
+        }
+      }
+
+      const update = (patch) => {
+        state = { ...state, ...patch }
+        notify()
+      }
+
+      const clearNoticeTimer = () => {
+        if (noticeTimer !== undefined) clearTimeout(noticeTimer)
+        noticeTimer = undefined
+      }
+
+      const setNotice = (notice) => {
+        clearNoticeTimer()
+        state = { ...state, notice }
+        if (notice && notice.kind !== 'error') {
+          const current = notice
+          noticeTimer = setTimeout(() => {
+            noticeTimer = undefined
+            if (state.notice === current) update({ notice: null })
+          }, 5500)
+        }
+        notify()
+      }
+
+      const applySnapshot = (data) => {
+        const nextActive = data.active === true
+        const nextPending = data.pending && typeof data.pending === 'object' ? data.pending : null
+        const previous = state.pending
+        const previousId = previous && previous.id ? previous.id : ''
+        const nextId = nextPending && nextPending.id ? nextPending.id : ''
+        if (previousId && previousId !== nextId) clearDraft(previousId)
+        pruneSessionDrafts(sessionId, nextId)
+        pollMs = nextActive || nextPending ? 550 : 1400
+        const pendingUnchanged = pendingEqual(previous, nextPending)
+        const patch = {
+          loaded: true,
+          offline: false,
+          active: nextActive,
+          pending: pendingUnchanged ? previous : nextPending,
+        }
+        if (nextPending && !pendingUnchanged) patch.notice = null
+        update(patch)
+        if (previousId && !nextId) setNotice({ kind: 'info', key: 'card.endedElsewhere' })
+      }
+
+      const startPolling = () => {
+        if (polling) return
+        polling = true
+        const currentGen = ++generation
+        clearNoticeTimer()
+        mutationSeq += 1
+        pollMs = 1400
+        state = initialState()
+        notify()
         pruneStaleDrafts()
 
         const tick = async () => {
-          const sequenceAtStart = mutationSeqRef.current
+          if (!polling || currentGen !== generation) return
+          const seq = mutationSeq
           let succeeded = false
           try {
             const response = await fetch(API + '/state?sessionId=' + encodeURIComponent(sessionId), {
               cache: 'no-store',
               headers: { accept: 'application/json' },
             })
+            if (!polling || currentGen !== generation) return
             if (response.ok) {
               const data = await response.json()
-              if (!alive) return
+              if (!polling || currentGen !== generation) return
               if (data && data.ok === true) {
                 succeeded = true
-                if (sequenceAtStart === mutationSeqRef.current) {
-                  const nextActive = data.active === true
-                  const nextPending = data.pending && typeof data.pending === 'object' ? data.pending : null
-                  const previousPendingId = pendingIdRef.current
-                  setLoaded(true)
-                  setOffline(false)
-                  setActive(nextActive)
-                  setPending((previous) => pendingEqual(previous, nextPending) ? previous : nextPending)
-                  pollMsRef.current = nextActive || nextPending ? 550 : 1400
-                  pruneSessionDrafts(sessionId, nextPending ? nextPending.id : '')
-                  if (previousPendingId && !nextPending) {
-                    setNotice({ kind: 'info', key: 'card.endedElsewhere' })
-                  }
-                }
-              } else if (!alive) {
-                return
+                if (seq === mutationSeq) applySnapshot(data)
               }
             }
           } catch {}
-          if (!alive) return
-          if (!succeeded) setOffline(true)
-          timer = setTimeout(tick, pollMsRef.current)
+          if (!polling || currentGen !== generation) return
+          if (!succeeded) update({ offline: true })
+          pollTimer = setTimeout(tick, pollMs)
         }
         tick()
+      }
+
+      const stopPolling = () => {
+        if (!polling) return
+        polling = false
+        generation += 1
+        if (pollTimer !== undefined) clearTimeout(pollTimer)
+        pollTimer = undefined
+        clearNoticeTimer()
+        state = initialState()
+        notify()
+      }
+
+      const retain = () => {
+        retained += 1
+        if (retained === 1) startPolling()
+        let released = false
         return () => {
-          alive = false
-          if (timer !== undefined) clearTimeout(timer)
+          if (released) return
+          released = true
+          retained = Math.max(0, retained - 1)
+          if (retained === 0) stopPolling()
         }
-      }, [sessionId])
+      }
 
-      // A draft belongs to one pending question. Clear it when the question
-      // ends or is replaced, and keep it across a page refresh while pending.
-      React.useEffect(() => {
-        const previous = lastPendingIdRef.current
-        const next = pending && pending.id ? pending.id : ''
-        if (previous && previous !== next) clearDraft(previous)
-        lastPendingIdRef.current = next
-        pendingIdRef.current = next
-      }, [pending && pending.id ? pending.id : ''])
+      // The trigger and the card are two slots of one client plugin. This store
+      // is their single source of truth, so an answer/off click updates both
+      // immediately instead of waiting for another poll.
+      const toggle = async () => {
+        if (!state.loaded || state.toggling || state.sending) return
+        const currentGen = generation
+        const nextActive = !state.active
+        const hadPending = Boolean(state.pending && state.pending.id)
+        mutationSeq += 1
+        update({ toggling: true, notice: null })
+        let data
+        try {
+          const result = await postJson('/mode', { sessionId, active: nextActive })
+          if (result.response.ok && result.data && result.data.ok === true) data = result.data
+        } catch {}
+        if (!polling || currentGen !== generation) return
+        mutationSeq += 1
+        if (data) {
+          const enabled = data.active === true
+          pollMs = enabled ? 550 : 1400
+          if (enabled) {
+            update({ toggling: false, offline: false, active: true })
+          } else {
+            if (state.pending && state.pending.id) clearDraft(state.pending.id)
+            update({ toggling: false, offline: false, active: false, pending: null })
+            if (hadPending) setNotice({ kind: 'success', key: 'card.turnOffNotice' })
+            if (typeof focusTarget === 'function') {
+              try { focusTarget() } catch {}
+            }
+          }
+        } else {
+          update({ toggling: false })
+          setNotice({ kind: 'error', key: 'mode.toggleFailed' })
+        }
+      }
 
-      // Initialize the editor for each new question.
+      const sendAnswer = async (body, skipped) => {
+        if (!state.pending || state.sending || state.toggling) return
+        const currentGen = generation
+        const pendingAtSend = state.pending
+        mutationSeq += 1
+        update({ sending: true, notice: null })
+        let result = { kind: 'error', key: 'card.sendFailed' }
+        try {
+          const { response, data } = await postJson('/answer', body)
+          if (response.ok && data && data.ok === true) result = { kind: 'success', key: skipped ? 'card.sentSkip' : 'card.sentOption' }
+          else if (response.status === 409) result = { kind: 'stale' }
+          else if (response.status === 400 && data && data.code === 'ANSWER_TOO_LONG') result = { kind: 'error', key: 'card.tooLong' }
+          else if (response.status === 400 && data && data.code === 'ANSWER_EMPTY') result = { kind: 'error', key: 'card.emptyAnswer' }
+        } catch {}
+        if (!polling || currentGen !== generation) return
+        mutationSeq += 1
+        if (result.kind === 'success') {
+          clearDraft(pendingAtSend.id)
+          pollMs = 550
+          const stillSame = state.pending && state.pending.id === pendingAtSend.id
+          update(stillSame ? { sending: false, pending: null } : { sending: false })
+          setNotice({ kind: 'success', key: result.key })
+          if (typeof focusTarget === 'function') {
+            try { focusTarget() } catch {}
+          }
+        } else if (result.kind === 'stale') {
+          clearDraft(pendingAtSend.id)
+          pollMs = 550
+          const stillSame = state.pending && state.pending.id === pendingAtSend.id
+          update(stillSame ? { sending: false, pending: null } : { sending: false })
+          setNotice({ kind: 'error', key: 'card.stale' })
+          if (typeof focusTarget === 'function') {
+            try { focusTarget() } catch {}
+          }
+        } else {
+          update({ sending: false })
+          setNotice({ kind: 'error', key: result.key })
+        }
+      }
+
+      const setFocusTarget = (fn) => {
+        focusTarget = fn
+        return () => {
+          if (focusTarget === fn) focusTarget = null
+        }
+      }
+
+      return {
+        sessionId,
+        subscribe(listener) {
+          subscribers.add(listener)
+          return () => { subscribers.delete(listener) }
+        },
+        getSnapshot() {
+          return state
+        },
+        retain,
+        toggle,
+        sendAnswer,
+        setNotice,
+        setFocusTarget,
+      }
+    }
+
+    function getPresenceStore(sessionId) {
+      let store = sessionStores.get(sessionId)
+      if (!store) {
+        store = createPresenceStore(sessionId)
+        sessionStores.set(sessionId, store)
+      }
+      return store
+    }
+
+    function usePresence(sessionId) {
+      const store = React.useMemo(() => getPresenceStore(sessionId), [sessionId])
+      const snapshot = React.useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot)
+      React.useEffect(() => store.retain(), [store])
+      return { store, snapshot }
+    }
+
+    function presenceGlyph() {
+      return h(
+        'svg',
+        {
+          viewBox: '0 0 16 16',
+          width: 16,
+          height: 16,
+          fill: 'none',
+          xmlns: 'http://www.w3.org/2000/svg',
+          'aria-hidden': 'true',
+          focusable: 'false',
+        },
+        h('path', {
+          d: 'M4.3 2.2h7.4c1.55 0 2.8 1.25 2.8 2.8v4.5c0 1.55-1.25 2.8-2.8 2.8H8.2l-3.05 1.95.46-1.95H4.3a2.8 2.8 0 0 1-2.8-2.8V5c0-1.55 1.25-2.8 2.8-2.8Z',
+          stroke: 'currentColor',
+          strokeWidth: 1.4,
+          strokeLinejoin: 'round',
+        }),
+        h('circle', { cx: 8, cy: 7.1, r: 1.65, fill: 'currentColor' }),
+      )
+    }
+
+    function PresenceTrigger(props) {
+      const t = typeof props.t === 'function' ? props.t : (typeof props.fallbackT === 'function' ? props.fallbackT : (key) => key)
+      const sessionId = props.sessionId ? String(props.sessionId) : ''
+      const { store, snapshot: state } = usePresence(sessionId)
+      const buttonRef = React.useRef(null)
+
+      React.useEffect(() => store.setFocusTarget(() => {
+        const node = buttonRef.current
+        if (!node || typeof node.focus !== 'function') return
+        try {
+          node.focus({ preventScroll: true })
+        } catch {
+          try { node.focus() } catch {}
+        }
+      }), [store])
+
+      if (!sessionId) return null
+
+      const active = state.active === true
+      const hasPending = Boolean(state.pending && state.pending.id)
+      const busy = state.toggling || state.sending
+      const disabled = !state.loaded || busy
+      const hint = !state.loaded
+        ? t(state.offline ? 'mode.offline' : 'mode.loading')
+        : !state.active
+          ? t('mode.hintOff')
+          : hasPending
+            ? t('mode.hintPending')
+            : t('mode.hintOn')
+      const className = 'dsh-pm-trigger' + (active ? ' is-on' : '') + (active && hasPending ? ' is-waiting' : '')
+
+      return h(
+        React.Fragment,
+        null,
+        h('style', null, CSS + TRIGGER_CSS),
+        h(
+          'button',
+          {
+            ref: buttonRef,
+            type: 'button',
+            role: 'switch',
+            className,
+            'aria-checked': active ? 'true' : 'false',
+            'aria-label': t('mode.label'),
+            'aria-busy': busy ? 'true' : undefined,
+            title: hint,
+            disabled,
+            onClick: () => { void store.toggle() },
+            onKeyDown: stopKey,
+            'data-dsh-presence-mode': 'trigger',
+            'data-active': active ? 'true' : 'false',
+          },
+          h('span', { className: 'dsh-pm-trigger-icon' }, presenceGlyph()),
+          h('span', { className: 'dsh-pm-trigger-label' }, t('mode.label')),
+          h('span', { className: 'dsh-pm-trigger-state', 'aria-hidden': 'true' }, h('span', { className: 'dsh-pm-trigger-dot' })),
+        ),
+      )
+    }
+
+    function PresenceDock(props) {
+      const t = typeof props.t === 'function' ? props.t : (typeof props.fallbackT === 'function' ? props.fallbackT : (key) => key)
+      const sessionId = props.sessionId ? String(props.sessionId) : ''
+      const { store, snapshot: state } = usePresence(sessionId)
+      const pending = state.pending
+      const sending = state.sending
+      const notice = state.notice
+      const busy = state.sending || state.toggling
+
+      const [optionTexts, setOptionTexts] = React.useState([])
+      const [selected, setSelected] = React.useState('')
+      const [customText, setCustomText] = React.useState('')
+      const pendingId = pending && pending.id ? pending.id : ''
+
+      // Initialize the editor for each new question, restoring a same-browser
+      // draft left by a reload. The store clears drafts when questions end.
       React.useEffect(() => {
-        if (!pending || !pending.id) {
+        if (!pendingId) {
           setOptionTexts([])
           setSelected('')
           setCustomText('')
           return
         }
-        const baseOptions = Array.isArray(pending.options) ? pending.options.slice() : []
-        const saved = readDraft(pending.id)
+        const baseOptions = pending && Array.isArray(pending.options) ? pending.options.slice() : []
+        const saved = readDraft(pendingId)
         let texts = baseOptions
         let nextSelected = ''
         let nextCustom = ''
@@ -397,19 +669,11 @@ window.__ModuleLoader__.load({
         setOptionTexts(texts)
         setSelected(nextSelected)
         setCustomText(nextCustom)
-        setNotice(null)
-      }, [pending && pending.id ? pending.id : ''])
-
-      // Successful notices are transient; errors stay until the next action.
-      React.useEffect(() => {
-        if (!notice || notice.kind === 'error') return undefined
-        const timer = setTimeout(() => setNotice((current) => (current === notice ? null : current)), 5500)
-        return () => clearTimeout(timer)
-      }, [notice])
+      }, [pendingId])
 
       const saveDraft = (patch) => {
-        if (!pending || !pending.id) return
-        writeDraft(pending.id, {
+        if (!pendingId) return
+        writeDraft(pendingId, {
           sessionId,
           optionTexts: patch.optionTexts !== undefined ? patch.optionTexts : optionTexts,
           selected: patch.selected !== undefined ? patch.selected : selected,
@@ -418,29 +682,29 @@ window.__ModuleLoader__.load({
       }
 
       const choose = (value) => {
-        if (!pending || busy) return
+        if (!pendingId || busy) return
         setSelected(value)
-        setNotice(null)
+        store.setNotice(null)
         saveDraft({ selected: value })
       }
 
       const editOption = (index, value) => {
-        if (!pending || busy) return
+        if (!pendingId || busy) return
         const nextTexts = optionTexts.slice()
         nextTexts[index] = value.slice(0, MAX_ANSWER)
         const valueKey = 'option:' + String(index + 1)
         setOptionTexts(nextTexts)
         setSelected(valueKey)
-        setNotice(null)
+        store.setNotice(null)
         saveDraft({ optionTexts: nextTexts, selected: valueKey })
       }
 
       const editCustom = (value) => {
-        if (!pending || busy) return
+        if (!pendingId || busy) return
         const limited = value.slice(0, MAX_ANSWER)
         setCustomText(limited)
         setSelected('custom')
-        setNotice(null)
+        store.setNotice(null)
         saveDraft({ selected: 'custom', customText: limited })
       }
 
@@ -453,7 +717,7 @@ window.__ModuleLoader__.load({
         selectedText = optionTexts[index - 1] !== undefined ? optionTexts[index - 1] : ''
       }
       const trimmedSelected = selectedText.trim()
-      const canSend = Boolean(pending) && !busy && (
+      const canSend = Boolean(pendingId) && !busy && (
         selected === 'skip'
         || ((selected === 'custom' || selected.indexOf('option:') === 0) && trimmedSelected !== '')
       )
@@ -471,138 +735,38 @@ window.__ModuleLoader__.load({
         }
       }
 
-      const focusSwitch = () => {
-        const node = switchRef.current
-        if (!node || typeof node.focus !== 'function') return
-        try {
-          node.focus({ preventScroll: true })
-        } catch {
-          try { node.focus() } catch {}
-        }
-      }
-
       const handleSend = async () => {
-        if (!pending || !pending.id || busy) return
+        if (!pending || !pendingId || busy) return
         if (selected === '') {
-          setNotice({ kind: 'error', key: 'card.chooseHint' })
+          store.setNotice({ kind: 'error', key: 'card.chooseHint' })
           return
         }
         let body
         if (selected === 'skip') {
-          body = { sessionId, id: pending.id, choice: 'skip' }
+          body = { sessionId, id: pendingId, choice: 'skip' }
         } else if (selected === 'custom') {
           if (trimmedSelected === '') {
-            setNotice({ kind: 'error', key: 'card.emptyAnswer' })
+            store.setNotice({ kind: 'error', key: 'card.emptyAnswer' })
             return
           }
-          body = { sessionId, id: pending.id, choice: 'custom', text: trimmedSelected }
+          body = { sessionId, id: pendingId, choice: 'custom', text: trimmedSelected }
         } else {
           const index = Number(selected.slice('option:'.length))
           const text = selectedText.trim()
           if (!Number.isInteger(index) || index < 1 || index > options.length || text === '') {
-            setNotice({ kind: 'error', key: 'card.emptyAnswer' })
+            store.setNotice({ kind: 'error', key: 'card.emptyAnswer' })
             return
           }
-          body = { sessionId, id: pending.id, choice: 'option', optionIndex: index, text }
+          body = { sessionId, id: pendingId, choice: 'option', optionIndex: index, text }
         }
-        const skipped = selected === 'skip'
-        mutationSeqRef.current += 1
-        setSending(true)
-        setNotice(null)
-        try {
-          const { response, data } = await postJson('/answer', body)
-          if (response.ok && data && data.ok === true) {
-            setPending(null)
-            setNotice({ kind: 'success', key: skipped ? 'card.sentSkip' : 'card.sentOption' })
-            pollMsRef.current = 550
-            focusSwitch()
-          } else if (response.status === 409) {
-            setPending(null)
-            setNotice({ kind: 'error', key: 'card.stale' })
-            pollMsRef.current = 550
-            focusSwitch()
-          } else if (response.status === 400 && data && data.code === 'ANSWER_TOO_LONG') {
-            setNotice({ kind: 'error', key: 'card.tooLong' })
-          } else if (response.status === 400 && data && data.code === 'ANSWER_EMPTY') {
-            setNotice({ kind: 'error', key: 'card.emptyAnswer' })
-          } else {
-            setNotice({ kind: 'error', key: 'card.sendFailed' })
-          }
-        } catch {
-          setNotice({ kind: 'error', key: 'card.sendFailed' })
-        } finally {
-          // Also invalidate any poll that started while the POST was in flight:
-          // it may have read the pre-mutation server state and finish after us.
-          mutationSeqRef.current += 1
-          setSending(false)
-        }
+        await store.sendAnswer(body, selected === 'skip')
       }
 
-      const handleToggle = async () => {
-        if (!loaded || toggling || sending) return
-        const nextActive = !active
-        const hadPending = Boolean(pending)
-        mutationSeqRef.current += 1
-        setToggling(true)
-        setNotice(null)
-        try {
-          const { response, data } = await postJson('/mode', { sessionId, active: nextActive })
-          if (response.ok && data && data.ok === true) {
-            setOffline(false)
-            setActive(data.active === true)
-            pollMsRef.current = data.active === true ? 550 : 1400
-            if (data.active !== true) {
-              setPending(null)
-              setOptionTexts([])
-              setSelected('')
-              setCustomText('')
-              if (hadPending) setNotice({ kind: 'success', key: 'card.turnOffNotice' })
-            }
-          } else {
-            setNotice({ kind: 'error', key: 'mode.toggleFailed' })
-          }
-        } catch {
-          setNotice({ kind: 'error', key: 'mode.toggleFailed' })
-        } finally {
-          mutationSeqRef.current += 1
-          setToggling(false)
-        }
-      }
-
-      if (!sessionId) return null
-
-      const hasPending = Boolean(pending && pending.id)
-      let statusText
-      if (!loaded) statusText = t(offline ? 'mode.offline' : 'mode.loading')
-      else if (offline) statusText = t('mode.offline')
-      else if (active && hasPending) statusText = t('mode.hintPending')
-      else if (active) statusText = t('mode.hintOn')
-      else statusText = t('mode.hintOff')
-
-      const bar = h(
-        'div',
-        { className: 'dsh-pm-bar' + (active ? ' is-on' : ''), 'data-active': active ? 'true' : 'false' },
-        h('span', { className: 'dsh-pm-dot', 'aria-hidden': 'true' }),
-        h('span', { className: 'dsh-pm-label' }, t('mode.label')),
-        h('span', {
-          className: 'dsh-pm-status' + (active && hasPending ? ' is-waiting' : ''),
-          title: statusText,
-        }, statusText),
-        h('button', {
-          ref: switchRef,
-          type: 'button',
-          role: 'switch',
-          className: 'dsh-pm-switch',
-          'aria-checked': active ? 'true' : 'false',
-          'aria-label': t('mode.switchAria'),
-          disabled: !loaded || toggling || sending,
-          onClick: handleToggle,
-          onKeyDown: stopKey,
-        }, h('span', { className: 'dsh-pm-knob', 'aria-hidden': 'true' })),
-      )
+      const hasPending = Boolean(pendingId)
+      if (!sessionId || (!hasPending && !notice)) return null
 
       let card = null
-      if (pending && pending.id) {
+      if (hasPending) {
         const rows = []
         options.forEach((original, index) => {
           const valueKey = 'option:' + String(index + 1)
@@ -711,9 +875,9 @@ window.__ModuleLoader__.load({
         card = h(
           'section',
           {
-            key: pending.id,
+            key: pendingId,
             className: 'dsh-pm-card',
-            'data-dsh-presence-question': pending.id,
+            'data-dsh-presence-question': pendingId,
             'aria-label': t('card.ariaLabel'),
           },
           h('div', { className: 'dsh-pm-head' },
@@ -750,24 +914,32 @@ window.__ModuleLoader__.load({
       return h(
         'div',
         { className: 'dsh-pm-dock', 'data-dsh-presence-mode': 'dock' },
-        h('style', null, CSS),
+        h('style', null, CSS + TRIGGER_CSS),
         h('span', {
           className: 'dsh-pm-sr',
           role: 'status',
           'aria-live': 'polite',
           'aria-atomic': 'true',
         }, hasPending ? t('a11y.questionReady', { question: String(pending.question || '') }) : ''),
-        bar,
         card,
         noticeNode,
       )
     }
 
     return {
+      __test: { getPresenceStore },
       inject: ['slots', 'locale'],
       apply(ctx) {
         const t = ctx.locale.bind(NS)
         ctx.effect(() => ctx.locale.register(NS, DICTIONARIES), 'dsh-presence-mode: locale dictionaries')
+        ctx.slots.inject('conversation.input.left', () => ctx.slots.register({
+          name: 'conversation.input.left',
+          id: 'dsh-presence-mode-trigger',
+          order: -10,
+          label: () => t('mode.label'),
+          locale: NS,
+          inject: () => ({ fallbackT: t }),
+        }, PresenceTrigger))
         ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
           name: 'conversation.input.dock',
           id: 'dsh-presence-mode',
