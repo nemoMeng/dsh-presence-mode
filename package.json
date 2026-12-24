@@ -1,6 +1,6 @@
 {
   "name": "dsh-presence-mode",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "人在模式 — a per-chat live operator switch for DeepSeek Harness. When on, AI can pause complex or vague work to ask one key question with editable suggested answers, a custom reply, or “let AI decide”.",
   "type": "module",
   "license": "MIT",

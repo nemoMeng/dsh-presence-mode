@@ -27,22 +27,44 @@ export const LIMITS = Object.freeze({
 
 export const OUTCOMES = Object.freeze(['option', 'custom', 'skip', 'mode_off', 'timeout'])
 
+/** First nudge after six post-first steps, then every fourteen such steps without an ask. */
+export const NUDGE_FIRST_AFTER = 6
+export const NUDGE_REPEAT_AFTER = 14
+
 export const PRESENCE_PROMPT = [
-  '「人在模式」已开启：屏幕前的操作者此刻在线，可以和你一起把复杂或模糊的任务做对。',
+  '「人在模式」已开启：屏幕前的操作者此刻在线，愿意在你思考与执行的过程中回答具体问题。请把“在关键岔路口先问操作者”当作本模式下的默认工作方式，而不是只在走投无路时才用的例外。',
   '',
-  '当任务的走向会明显影响最终结果、而你无法从用户消息、文件或上下文中确定取舍时，先停下来，调用 `in_person_ask` 只问一个最关键的问题。不要为了提问而提问：能自己查证的先查证，已经明确的方向直接推进，琐碎细节不要打扰操作者。',
+  '只要正在处理复杂、模糊或多阶段的任务，遇到下面任一情况，就先用 `in_person_ask` 问一个最关键的问题：',
+  '- 目标、范围、优先级、风格、验收标准或交付物形态存在多种合理解释；',
+  '- 需要在几个方向、方案、架构、美术或剧情路线之间做取舍，而选择会明显改变后续工作；',
+  '- 准备开始一大块工作（写代码、改设计、生成一批文件、调研收尾）之前，方向还没有得到操作者确认；',
+  '- 缺少必要信息或素材（例如操作者说给了文件但你没有看到），或要求前后不一致；',
+  '- 阶段成果已经完成，下一步往哪走取决于操作者的偏好。',
   '',
   '提问方式：',
-  '- 问题要短、具体，直接点明需要决定的点；为什么问、目前卡在哪里，写在 `context` 里。',
+  '- 问题要短、具体，直接点明需要决定什么；为什么问、现在卡在哪里，写在 `context` 里。',
   '- 给出 1–3 个具体、互斥、能直接作为回答发送的选项；默认给 3 个，确实只有两个合理方向时给 2 个。把最推荐的放第一个，不要用空洞的“都可以”“按你的来”。',
+  '- 如果选择依赖图片、文件或刚生成的成果，把关键差异直接写进选项与 `context`（必要时注明文件名），让操作者不打开文件也能判断大致方向。',
   '- 操作者可以直接修改任意选项的文字后发送，也可以自己写回答，或选择跳过让你自行决定。你收到的是操作者最终发送的文字，即使它与原选项不同也要以它为准。',
-  '- 每次只问一个问题；等回答返回后再继续，不要重复询问同一个决策点。',
-  '- 如果操作者选择跳过、关闭了人在模式，或等待超时，就自行采用最合理的方案继续，并在回复中简要说明你的假设。',
+  '- 每次只问一个最关键的问题；等回答返回后再继续，不要重复询问已经确认过的同一决策点。',
+  '- 能自己快速查证的事实先查证，但不要把方向性取舍留给自己的默认假设。不要为了凑数问琐碎问题，也不要把本该现在问的问题拖到最终回复里等操作者再回一轮。',
+  '',
+  '主动性与收尾检查：',
+  '- 复杂任务通常值得确认 1–3 次（跨多个阶段时更多）：一般在动手前确认方向，在关键岔路口确认取舍，在交付前确认是否符合预期。明确的小修小改、事实查询和机械操作不需要问。',
+  '- 不要只在任务最末尾才问；越早问清一个会改变大量后续工作的问题，越省时间。',
+  '- 如果你已经连续执行了很多工具步骤却还没问过任何问题，先停下来检查：是不是有一个会影响结果的选择其实应该由操作者拍板？有就用 `in_person_ask`，不要默默替操作者假设。',
+  '- 如果操作者明确说了“你直接决定”“不用问我”，就按他的意思自行推进；如果操作者选择跳过、关闭了人在模式或等待超时，就自行采用最合理的方案继续，并在回复中简要说明假设。',
 ].join('\n')
+
+export const PRESENCE_NUDGE = [
+  '【人在模式 · 自查】你已经连续推进了若干步。先暂停一下，检查当前是否存在会影响结果、但不应由你独自决定的选择：目标、范围、优先级、风格、验收标准、方案取舍、下一阶段方向，或缺失的关键信息。',
+  '如果有，请现在调用 `in_person_ask` 只问最关键的一个问题（选项要具体、可直接发送；如果选择依赖图片或文件，把关键差异写清楚），不要留到最终回复里再问。',
+  '如果方向已经明确，就直接继续执行；不要为了这条提醒而凑问题。',
+].join(' ')
 
 const TOOL_DESCRIPTION = [
   '向屏幕前的操作者提问一个关键问题，并等待其回答。仅当「人在模式」已开启时可用。',
-  '操作者会看到 1–3 个可编辑的候选回答、一个自定义回答入口，以及「跳过，让 AI 自己决定」。适合在复杂或模糊任务中确认会改变结果的方向、取舍或验收标准；先自行查证，再问真正需要操作者决定的事。每次只问一个问题，收到回答或跳过后再继续。',
+  '在复杂、模糊或多阶段的任务中，只要目标、范围、优先级、风格或验收标准有歧义，需要在方案间取舍，缺少必要素材，准备进入下一大阶段，或交付前需要确认是否符合预期，就应主动先问最关键的一个问题；不要把本该现在问的问题拖到最终回复里等操作者再回一轮。先快速查证能自己确认的事实，但不要独自替操作者做方向性取舍。操作者会看到 1–3 个可编辑的候选回答、一个自定义回答入口，以及「跳过，让 AI 自己决定」。每次只问一个，收到回答或跳过后再继续。',
 ].join('\n')
 
 const PARAMETERS = {
@@ -51,16 +73,16 @@ const PARAMETERS = {
   properties: {
     question: {
       type: 'string',
-      description: '要问操作者的具体问题，简短明确，直接点明需要决定的事。',
+      description: '要问操作者的具体问题，简短明确，直接点明需要决定的事；优先问会影响后续大量工作的岔路口。',
     },
     context: {
       type: 'string',
-      description: '可选背景：为什么问、目前卡在哪里、不同选择会带来什么影响。不要复述整段任务。',
+      description: '可选背景：为什么问、目前卡在哪里、不同选择会带来什么影响；如果依赖图片或文件，写清关键差异和文件名。不要复述整段任务。',
     },
     options: {
       type: 'array',
       items: { type: 'string' },
-      description: '1–3 个互斥、具体、能直接作为回答发送的选项。默认给 3 个；把最推荐的放第一个。每个选项写成一句可以直接执行的话，而不是标签。',
+      description: '1–3 个互斥、具体、能直接作为回答发送的选项。默认给 3 个；把最推荐的放第一个。每个选项写成一句可以直接执行的话，而不是标签；如果选择依赖视觉结果，把关键差异写清楚。',
     },
   },
   required: ['question', 'options'],
@@ -219,6 +241,7 @@ export class PresenceRuntime {
     this.active = new Set()
     this.agents = new Map()
     this.pending = new Map()
+    this.nudgeState = new Map()
     this.installed = false
     this.disposed = false
     this.tool = createAskTool(this)
@@ -280,6 +303,7 @@ export class PresenceRuntime {
         this.rejectPending(pending, new Error('dsh-presence-mode was unloaded before the operator answered.'))
       }
       for (const sessionId of [...this.agents.keys()]) this.detachAgent(sessionId)
+      this.nudgeState.clear()
       this.active.clear()
     }
   }
@@ -297,6 +321,7 @@ export class PresenceRuntime {
     if (existing) this.detachAgent(sessionId)
     let toolDispose
     let promptDispose
+    let nudgeDispose
     try {
       toolDispose = agent.ctx.tools.register(this.tool)
       promptDispose = agent.ctx.systemPrompt.section({
@@ -306,19 +331,61 @@ export class PresenceRuntime {
         interpolate: false,
         retirement: '「人在模式」已关闭：不再主动使用 `in_person_ask`，请按正常方式继续任务。',
       })
+      nudgeDispose = agent.ctx.on('agent/pre-step', (payload, next) => this.onPreStep(sessionId, agent, payload, next))
     } catch (error) {
       safeDispose(toolDispose)
       safeDispose(promptDispose)
+      safeDispose(nudgeDispose)
       throw new Error(`in_person_ask could not be enabled for this session: ${errorText(error)}`, { cause: error })
     }
-    this.agents.set(sessionId, { agent, toolDispose, promptDispose })
+    this.agents.set(sessionId, { agent, toolDispose, promptDispose, nudgeDispose })
     return true
+  }
+
+  /**
+   * Remind the model, periodically inside long turns, to check whether a
+   * decision belongs to the operator. The reminder is advisory and appended
+   * after the normal pre-step decision, so it never removes or rewrites the
+   * step's own messages. A real in_person_ask call resets the counter.
+   */
+  async onPreStep(sessionId, agent, payload, next) {
+    const decision = await next()
+    if (!decision || decision.kind !== 'enter' || !Array.isArray(decision.messages)) return decision
+    if (!this.active.has(sessionId) || this.agents.get(sessionId)?.agent !== agent) return decision
+    if (payload?.signal?.aborted) return decision
+    const step = Number(payload?.step)
+    if (!Number.isFinite(step) || step <= 1) return decision
+    const turn = payload?.turn
+    let state = this.nudgeState.get(sessionId)
+    if (!state || state.turn !== turn) {
+      state = { turn, steps: 0, nudges: 0 }
+      this.nudgeState.set(sessionId, state)
+    }
+    state.steps += 1
+    const threshold = state.nudges === 0 ? NUDGE_FIRST_AFTER : NUDGE_REPEAT_AFTER
+    if (state.steps < threshold) return decision
+    state.steps = 0
+    state.nudges += 1
+    return {
+      ...decision,
+      messages: [
+        ...decision.messages,
+        {
+          id: randomUUID(),
+          role: 'user',
+          content: [{ type: 'text', text: PRESENCE_NUDGE }],
+          source: { kind: 'runtime-context' },
+        },
+      ],
+    }
   }
 
   detachAgent(sessionId) {
     const entry = this.agents.get(sessionId)
     if (!entry) return
     this.agents.delete(sessionId)
+    this.nudgeState.delete(sessionId)
+    safeDispose(entry.nudgeDispose)
     safeDispose(entry.promptDispose)
     safeDispose(entry.toolDispose)
   }
@@ -357,6 +424,11 @@ export class PresenceRuntime {
       throw new Error('Another in_person_ask question is already waiting for the operator in this session. Wait for its answer before asking again.')
     }
     const input = normalizeAskArgs(args)
+    const nudge = this.nudgeState.get(sessionId)
+    if (nudge) {
+      nudge.steps = 0
+      nudge.nudges = 0
+    }
     const signal = exec?.signal
     const id = randomUUID()
     const createdAt = Date.now()
