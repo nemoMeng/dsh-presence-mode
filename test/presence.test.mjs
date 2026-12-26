@@ -4,10 +4,7 @@ import http from 'node:http'
 import {
   DEFAULT_WAIT_MS,
   LIMITS,
-  NUDGE_FIRST_AFTER,
-  NUDGE_REPEAT_AFTER,
   OUTCOMES,
-  PRESENCE_NUDGE,
   PRESENCE_PROMPT,
   PROMPT_SECTION,
   ROUTE_PREFIX,
@@ -20,7 +17,6 @@ import {
 function makeAgent(id) {
   const tools = []
   const sections = []
-  const events = new Map()
   const agent = {
     id,
     ctx: {
@@ -42,25 +38,10 @@ function makeAgent(id) {
           }
         },
       },
-      on(event, listener) {
-        const list = events.get(event) ?? []
-        list.push(listener)
-        events.set(event, list)
-        return () => {
-          const current = events.get(event) ?? []
-          const index = current.indexOf(listener)
-          if (index >= 0) current.splice(index, 1)
-        }
-      },
     },
     registrations: {
       tools,
       sections,
-      preStepCount: () => (events.get('agent/pre-step') ?? []).length,
-      preStep: (payload, next) => {
-        const listener = (events.get('agent/pre-step') ?? [])[0]
-        return listener ? listener(payload, next) : next()
-      },
       activeTools: () => tools.filter((entry) => entry.active).map((entry) => entry.tool),
       activeSections: () => sections.filter((entry) => entry.active).map((entry) => entry.section),
     },
@@ -189,7 +170,6 @@ test('only the toggled chat gets the tool and prompt, and removing mode removes 
   assert.equal(agent.registrations.activeTools()[0].name, TOOL_NAME)
   assert.equal(agent.registrations.activeSections().length, 1)
   assert.equal(agent.registrations.activeSections()[0].name, PROMPT_SECTION)
-  assert.equal(agent.registrations.preStepCount(), 1)
   assert.equal(agent.registrations.activeTools()[0].host, 'independent')
   assert.equal(agent.registrations.activeTools()[0].output.schema.type, 'object')
   assert.match(agent.registrations.activeSections()[0].text, /in_person_ask/)
@@ -201,8 +181,6 @@ test('only the toggled chat gets the tool and prompt, and removing mode removes 
   assert.equal(agent.registrations.activeSections().length, 0)
   assert.equal(other.registrations.activeTools().length, 0)
   assert.equal(other.registrations.activeSections().length, 0)
-  assert.equal(agent.registrations.preStepCount(), 0)
-  assert.equal(other.registrations.preStepCount(), 0)
   uninstall()
 })
 
@@ -250,69 +228,21 @@ test('mode set before the agent exists activates on agent/created', () => {
   uninstall()
 })
 
-test('active mode biases toward early questions and nudges long turns; asking resets the counter', async () => {
-  const { agent, runtime, uninstall } = setup()
-  assert.match(PRESENCE_PROMPT, /默认工作方式/)
-  assert.match(PRESENCE_PROMPT, /复杂任务通常值得确认 1–3 次/)
-  assert.match(PRESENCE_PROMPT, /不要把本该现在问的问题拖到最终回复里/)
-  assert.match(PRESENCE_NUDGE, /in_person_ask/)
-  assert.match(runtime.tool.description, /不要独自替操作者做方向性取舍/)
-
-  runtime.setMode(agent.id, true)
-  const signal = new AbortController().signal
-  const original = { id: 'original', role: 'user', content: [{ type: 'text', text: 'keep me' }], source: { kind: 'user' } }
-  const step = (turn, stepNo) => agent.registrations.preStep(
-    { agent, turn, step: stepNo, signal },
-    async () => ({ kind: 'enter', messages: [original] }),
-  )
-
-  let decision = await step(1, 1)
-  assert.equal(decision.messages.length, 1, 'step 1 relies on the always-present prompt, not a nudge')
-  for (let stepNo = 2; stepNo < 2 + NUDGE_FIRST_AFTER - 1; stepNo += 1) {
-    decision = await step(1, stepNo)
-    assert.equal(decision.messages.length, 1, `unexpected nudge before the threshold at step ${stepNo}`)
-  }
-  decision = await step(1, 2 + NUDGE_FIRST_AFTER - 1)
-  assert.equal(decision.messages.length, 2)
-  assert.equal(decision.messages[0], original, 'the original pre-step messages are preserved')
-  assert.equal(decision.messages[1].role, 'user')
-  assert.equal(decision.messages[1].source.kind, 'runtime-context')
-  assert.match(decision.messages[1].content[0].text, /自查/)
-
-  const repeatAt = 2 + NUDGE_FIRST_AFTER - 1 + NUDGE_REPEAT_AFTER
-  for (let stepNo = 8; stepNo < repeatAt; stepNo += 1) {
-    decision = await step(1, stepNo)
-    assert.equal(decision.messages.length, 1, `unexpected repeat nudge before step ${repeatAt}`)
-  }
-  decision = await step(1, repeatAt)
-  assert.equal(decision.messages.length, 2, 'a second nudge arrives after the longer repeat interval')
-
-  // A new turn grants the shorter first-check interval again.
-  decision = await step(2, 1)
-  assert.equal(decision.messages.length, 1)
-  for (let stepNo = 2; stepNo < 2 + NUDGE_FIRST_AFTER - 1; stepNo += 1) {
-    decision = await step(2, stepNo)
-    assert.equal(decision.messages.length, 1)
-  }
-  decision = await step(2, 2 + NUDGE_FIRST_AFTER - 1)
-  assert.equal(decision.messages.length, 2)
-
-  // A real in_person_ask resets the same-turn counters; the next nudge is due
-  // six counted steps later, not immediately.
-  const waiting = runtime.ask({ question: '方向？', options: ['方案 A', '方案 B'] }, { agent, signal })
-  const pending = runtime.pending.get(agent.id)
-  assert.ok(pending)
-  assert.equal(runtime.settlePending(pending, { outcome: 'skip', answer: '' }), true)
-  assert.deepEqual(await waiting, { outcome: 'skip', answer: '' })
-  for (let stepNo = 8; stepNo < 8 + NUDGE_FIRST_AFTER - 1; stepNo += 1) {
-    decision = await step(2, stepNo)
-    assert.equal(decision.messages.length, 1, `unexpected nudge too soon after an ask at step ${stepNo}`)
-  }
-  decision = await step(2, 8 + NUDGE_FIRST_AFTER - 1)
-  assert.equal(decision.messages.length, 2)
-
-  runtime.setMode(agent.id, false)
-  assert.equal(agent.registrations.preStepCount(), 0)
+test('prompt and tool description default to autonomous judgment and reject low-impact questions', () => {
+  const { runtime, uninstall } = setup()
+  const prompt = PRESENCE_PROMPT
+  assert.match(prompt, /提问是例外，不是默认流程/)
+  assert.match(prompt, /没有提问次数目标/)
+  assert.match(prompt, /默认自己推进/)
+  assert.match(prompt, /工作量小、影响小、容易撤回/)
+  assert.match(prompt, /直接自行决定并执行/)
+  assert.match(prompt, /不要问“要不要开始”/)
+  assert.match(prompt, /不要为了使用这个工具而提问/)
+  assert.match(prompt, /真正需要操作者拍板的问题现在就问/)
+  assert.doesNotMatch(prompt, /1–3 次|自查|每连续 14 步/)
+  assert.match(runtime.tool.description, /工作量小、影响小、容易撤回/)
+  assert.match(runtime.tool.description, /不要按次数或步数提问/)
+  assert.doesNotMatch(runtime.tool.description, /主动先问|复杂任务/)
   uninstall()
 })
 
